@@ -1,0 +1,4 @@
+# Never commit recordings or outputs: a raw HAR holds a login
+*.har
+juicebox-clean-*.json
+__pycache__/

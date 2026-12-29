@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juicebox HAR cleaner</title>
+<style>
+  body{font:14px/1.45 Arial,sans-serif;margin:24px;max-width:1100px;color:#1a1a1a}
+  h1{font-size:18px;margin:0 0 4px}
+  h2{font-size:15px;margin:18px 0 6px}
+  p{margin:4px 0 12px;color:#555}
+  ol{margin:4px 0 12px;color:#333;padding-left:20px}
+  #drop{border:2px dashed #6b3fd4;border-radius:10px;padding:28px;text-align:center;color:#6b3fd4;cursor:pointer;background:#faf7ff}
+  #drop.over{background:#f0e9ff}
+  .row{display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap}
+  button{padding:8px 16px;font-size:14px;cursor:pointer;border:1px solid #6b3fd4;background:#6b3fd4;color:#fff;border-radius:6px}
+  button:disabled{opacity:.4;cursor:default}
+  input[type=text]{padding:6px;width:200px}
+  #msg{font-weight:bold}
+  .ok{color:#1d7a1d} .bad{color:#b00020}
+  table{border-collapse:collapse;margin-top:8px;font-size:12px;width:100%}
+  th,td{border:1px solid #ddd;padding:3px 7px;text-align:left;vertical-align:top}
+  th{background:#f0e9ff}
+  td.path{font-family:monospace;word-break:break-all}
+  #sum{margin-top:10px;color:#333}
+</style>
+</head>
+<body>
+<h1>Juicebox HAR cleaner</h1>
+<p>Turns a HAR recording of a Juicebox search into one clean JSON file you can send to Claude. Everything runs in this page; nothing is uploaded anywhere. Every cookie, header, token and signed link is removed before the file is made.</p>
+<ol>
+  <li>In Chrome, open the Juicebox search. Press F12 (Mac: Cmd+Option+I) and choose the <b>Network</b> tab.</li>
+  <li>Reload the page (Ctrl+R / Cmd+R). Click the <b>Criteria</b> panel and the <b>Filters</b> panel once, and scroll the results to the bottom so every page loads.</li>
+  <li>In the Network tab, click the download arrow ("Export HAR") or right-click a row and choose <b>Save all as HAR</b>.</li>
+  <li>Drop that file below, click <b>Download clean file</b>, and send the clean file to Claude. Delete the original HAR afterwards: it contains your login.</li>
+</ol>
+
+<div id="drop">Drop the .har file here, or click to choose it<input type="file" id="file" accept=".har,.json,application/json" hidden></div>
+
+<div class="row">
+  <label>Keep only addresses containing: <input type="text" id="host" value="juicebox"></label>
+  <label><input type="checkbox" id="dedupe" checked> Keep only the latest copy of repeated calls</label>
+  <label><input type="checkbox" id="only" checked> Keep only search data (recommended)</label>
+</div>
+<div class="row">
+  <label>Label for this file (e.g. HS-432 S1): <input type="text" id="label" placeholder="HS-432 S1"></label>
+  <button id="dl" disabled>Download clean file</button>
+  <span id="msg"></span>
+</div>
+<div id="sum"></div>
+<div id="out"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let cleaned = null;
+
+// Keys whose values are always removed, at any depth.
+const SECRET_KEY = /(token|secret|passw|cookie|session|authori[sz]|jwt|api[_-]?key|apikey|signature|credential|bearer|csrf|xsrf|otp|private[_-]?key|refresh|access[_-]?key)/i;
+// Values that look like secrets wherever they appear.
+const JWT = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+const BEARER = /Bearer\s+[A-Za-z0-9._~+\/=-]{10,}/gi;
+const LONG_HEX = /\b[a-f0-9]{64,}\b/gi;
+// Query strings that make a link a signed or tokenised link.
+const SIGNED_Q = /[?&](X-Amz-[^=]*|X-Goog-[^=]*|Signature|Expires|Key-Pair-Id|sig|se|sp|sv|token|access_token|auth|code|key)=/i;
+
+// The Juicebox calls that carry search data (measured on a real recording, 27 Dec 2026).
+// Everything else (your account, billing, feature flags, analytics) is dropped when the box is ticked.
+const SEARCH_PATHS = /^\/api\/(search|searches|profiles\/trigger|profiles\/results|qb\/count|qb\/expand-pool|contact|projects\/counts|juice-credits)$/;
+// Contact details are never needed for a review: drop the values, keep whether they exist.
+const CONTACT_KEY = /^(personal_emails|phone_numbers|work_email|mobile_phone|recommended_personal_email|manualEmails|manualPhoneNumbers|emails|phones|email|phone)$/i;
+const BILLING_ID = /\b(cus|sub|pm|acct|price|in)_[A-Za-z0-9]{8,}\b/g;
+
+let removed = 0;
+
+function cleanString(s){
+  let out = s;
+  const before = out;
+  out = out.replace(JWT, "[removed]").replace(BEARER, "[removed]").replace(LONG_HEX, "[removed]").replace(BILLING_ID, "[removed]");
+  // signed links: keep the address, drop the query string
+  out = out.replace(/https?:\/\/[^\s"'<>]+/g, u => SIGNED_Q.test(u) ? u.split("?")[0] + "?[removed]" : u);
+  if(out !== before) removed++;
+  return out;
+}
+
+function scrub(v, key){
+  if(key && SECRET_KEY.test(key)){ removed++; return "[removed]"; }
+  if(key && CONTACT_KEY.test(key)){ return (v && (v.length || typeof v === "object")) ? "[dropped]" : v; }
+  if(typeof v === "string") return cleanString(v);
+  if(Array.isArray(v)) return v.map(x => scrub(x));
+  if(v && typeof v === "object"){
+    const o = {};
+    for(const k of Object.keys(v)) o[k] = scrub(v[k], k);
+    return o;
+  }
+  return v;
+}
+
+function parseBody(text, encoding){
+  if(text == null || text === "") return null;
+  let t = text;
+  if(encoding === "base64"){
+    try { t = new TextDecoder().decode(Uint8Array.from(atob(text), c => c.charCodeAt(0))); }
+    catch(e){ return null; }
+  }
+  try { return JSON.parse(t); } catch(e){ return null; }
+}
+
+function cleanUrl(u){
+  try {
+    const url = new URL(u);
+    const q = [];
+    for(const [k, v] of url.searchParams){
+      q.push(SECRET_KEY.test(k) || SIGNED_Q.test("?" + k + "=") ? k + "=[removed]" : k + "=" + cleanString(v));
+    }
+    return { host: url.host, path: url.pathname, query: q.join("&") };
+  } catch(e){ return { host: "", path: cleanString(String(u)), query: "" }; }
+}
+
+function shape(v, depth){
+  if(depth > 1) return Array.isArray(v) ? "[" + v.length + "]" : (v && typeof v === "object" ? "{…}" : typeof v);
+  if(Array.isArray(v)) return "list of " + v.length;
+  if(v && typeof v === "object") return Object.keys(v).slice(0, 12).map(k => k + ": " + shape(v[k], depth + 1)).join(", ") + (Object.keys(v).length > 12 ? ", …" : "");
+  return typeof v;
+}
+
+function convert(text){
+  $("msg").textContent = ""; $("msg").className = ""; $("out").innerHTML = ""; $("sum").textContent = "";
+  $("dl").disabled = true; cleaned = null; removed = 0;
+  let har;
+  try { har = JSON.parse(text); }
+  catch(e){ $("msg").textContent = "That file is not a HAR (it is not valid JSON)."; $("msg").className = "bad"; return; }
+  const entries = (har.log && har.log.entries) || [];
+  if(!entries.length){ $("msg").textContent = "No network calls found in that file."; $("msg").className = "bad"; return; }
+
+  const hostNeedle = $("host").value.trim().toLowerCase();
+  let kept = [], skippedHost = 0, skippedNotJson = 0, skippedOther = 0;
+  for(const e of entries){
+    const req = e.request || {}, res = e.response || {};
+    const u = cleanUrl(req.url || "");
+    if(hostNeedle && !u.host.toLowerCase().includes(hostNeedle)){ skippedHost++; continue; }
+    if($("only").checked && !SEARCH_PATHS.test(u.path)){ skippedOther++; continue; }
+    const content = res.content || {};
+    const body = parseBody(content.text, content.encoding);
+    if(body === null){ skippedNotJson++; continue; }
+    const reqBody = req.postData ? parseBody(req.postData.text) : null;
+    kept.push({
+      time: e.startedDateTime || "",
+      method: req.method || "",
+      host: u.host,
+      path: u.path,
+      query: u.query,
+      status: res.status,
+      request_body: reqBody === null ? (req.postData && req.postData.text ? "[not JSON, dropped]" : null) : scrub(reqBody),
+      response: scrub(body)
+      // No headers, cookies or timings are kept, on purpose.
+    });
+  }
+
+  if($("dedupe").checked){
+    const last = new Map();
+    for(const k of kept) last.set(k.method + " " + k.path + " " + k.query + " " + JSON.stringify(k.request_body), k);
+    kept = [...last.values()];
+  }
+
+  if(!kept.length){
+    $("msg").textContent = "Nothing from \"" + hostNeedle + "\" with data in it. Check the address filter, and that the HAR was saved after the search loaded.";
+    $("msg").className = "bad"; return;
+  }
+
+  const outText = JSON.stringify({
+    note: "Cleaned Juicebox HAR. No headers, cookies, tokens, signed links or contact details. Contains candidate names and work histories: do not commit to the repository.",
+    label: $("label").value.trim(),
+    made: new Date().toISOString(),
+    calls: kept
+  });
+
+  // Final safety check on the finished file.
+  const leaks = (outText.match(JWT) || []).length + (outText.match(BEARER) || []).length;
+  if(leaks){
+    $("msg").textContent = "Stopped: " + leaks + " token-like value(s) survived cleaning. Do not send this file; tell Claude.";
+    $("msg").className = "bad"; return;
+  }
+
+  cleaned = outText;
+  $("dl").disabled = false;
+  $("msg").textContent = "Clean. Ready to download.";
+  $("msg").className = "ok";
+  $("sum").textContent = entries.length + " calls in the HAR · " + kept.length + " kept · " + skippedHost + " from other sites dropped · " + skippedOther + " non-search Juicebox calls dropped · " + skippedNotJson + " without data dropped · " + removed + " secret values removed · clean file " + (outText.length / 1024 / 1024).toFixed(2) + " MB";
+
+  let html = "<h2>What the clean file holds</h2><table><tr><th>Call</th><th>Status</th><th>Shape of the data</th></tr>";
+  for(const k of kept){
+    html += "<tr><td class='path'>" + esc(k.method + " " + k.path) + "</td><td>" + k.status + "</td><td>" + esc(shape(k.response, 0)) + "</td></tr>";
+  }
+  $("out").innerHTML = html + "</table>";
+}
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+function readFile(f){
+  if(!f) return;
+  $("msg").textContent = "Reading " + f.name + " …"; $("msg").className = "";
+  const r = new FileReader();
+  r.onload = () => convert(r.result);
+  r.onerror = () => { $("msg").textContent = "Could not read the file."; $("msg").className = "bad"; };
+  r.readAsText(f);
+}
+
+$("drop").onclick = () => $("file").click();
+$("file").onchange = e => readFile(e.target.files[0]);
+$("drop").ondragover = e => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over"); readFile(e.dataTransfer.files[0]); };
+
+$("dl").onclick = () => {
+  if(!cleaned) return;
+  const name = "juicebox-clean-" + ($("label").value.trim().replace(/[^A-Za-z0-9-]+/g, "-") || "search") + ".json";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([cleaned], { type: "application/json" }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+</script>
+</body>
+</html>
