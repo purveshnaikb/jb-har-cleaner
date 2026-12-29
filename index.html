@@ -1,55 +1,60 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Juicebox HAR cleaner</title>
 <style>
-  body{font:14px/1.45 Arial,sans-serif;margin:24px;max-width:1100px;color:#1a1a1a}
-  h1{font-size:18px;margin:0 0 4px}
-  h2{font-size:15px;margin:18px 0 6px}
-  p{margin:4px 0 12px;color:#555}
-  ol{margin:4px 0 12px;color:#333;padding-left:20px}
-  #drop{border:2px dashed #6b3fd4;border-radius:10px;padding:28px;text-align:center;color:#6b3fd4;cursor:pointer;background:#faf7ff}
-  #drop.over{background:#f0e9ff}
-  .row{display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap}
-  button{padding:8px 16px;font-size:14px;cursor:pointer;border:1px solid #6b3fd4;background:#6b3fd4;color:#fff;border-radius:6px}
-  button:disabled{opacity:.4;cursor:default}
-  input[type=text]{padding:6px;width:200px}
-  #msg{font-weight:bold}
-  .ok{color:#1d7a1d} .bad{color:#b00020}
-  table{border-collapse:collapse;margin-top:8px;font-size:12px;width:100%}
-  th,td{border:1px solid #ddd;padding:3px 7px;text-align:left;vertical-align:top}
-  th{background:#f0e9ff}
-  td.path{font-family:monospace;word-break:break-all}
-  #sum{margin-top:10px;color:#333}
-</style>
-</head>
-<body>
-<h1>Juicebox HAR cleaner</h1>
-<p>Turns a HAR recording of a Juicebox search into one clean JSON file you can send to Claude. Everything runs in this page; nothing is uploaded anywhere. Every cookie, header, token and signed link is removed before the file is made.</p>
-<ol>
-  <li>In Chrome, open the Juicebox search. Press F12 (Mac: Cmd+Option+I) and choose the <b>Network</b> tab.</li>
-  <li>Reload the page (Ctrl+R / Cmd+R). Click the <b>Criteria</b> panel and the <b>Filters</b> panel once, and scroll the results to the bottom so every page loads.</li>
-  <li>In the Network tab, click the download arrow ("Export HAR") or right-click a row and choose <b>Save all as HAR</b>.</li>
-  <li>Drop that file below, click <b>Download clean file</b>, and send the clean file to Claude. Delete the original HAR afterwards: it contains your login.</li>
-</ol>
-
-<div id="drop">Drop the .har file here, or click to choose it<input type="file" id="file" accept=".har,.json,application/json" hidden></div>
-
-<div class="row">
-  <label>Keep only addresses containing: <input type="text" id="host" value="juicebox"></label>
-  <label><input type="checkbox" id="dedupe" checked> Keep only the latest copy of repeated calls</label>
-  <label><input type="checkbox" id="only" checked> Keep only search data (recommended)</label>
+:root{--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--line:#e7e5e4;--acc:#6d28d9;--card:#fff;--ok:#15803d;--bad:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#fafaf9;--mut:#a8a29e;--line:#44403c;--acc:#a78bfa;--card:#292524;--ok:#4ade80;--bad:#f87171}}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow-x:hidden}
+.app{max-width:1280px;margin:0 auto;padding:16px 24px;display:flex;flex-direction:column;gap:12px;min-height:100%}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}h1{font-size:18px;margin:0}header span{color:var(--mut);font-size:13px}
+.grid{display:grid;grid-template-columns:380px 1fr;gap:16px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);font-weight:600;margin:0 0 8px}
+#drop{border:2px dashed var(--line);border-radius:10px;padding:26px 12px;text-align:center;cursor:pointer;font-weight:600}
+#drop.over{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 8%,transparent)}#drop small{display:block;color:var(--mut);font-weight:400;margin-top:2px}
+#msg{margin:8px 0 0;min-height:20px;font-size:13px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.opts{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+label{display:flex;gap:6px;align-items:center;color:var(--mut);font-size:13px;cursor:pointer}
+input[type=text]{font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;flex:1;min-width:0}
+input[type=text]:focus{outline:2px solid var(--acc);outline-offset:-1px}
+.field{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-bottom:10px}
+#dl{width:100%;font:inherit;font-size:20px;font-weight:700;padding:18px;border-radius:12px;border:0;background:var(--acc);color:#fff;cursor:pointer}
+#dl:disabled{background:var(--line);color:var(--mut);cursor:default}#dl.done{background:var(--ok)}
+#sum{margin:10px 0 8px;color:var(--mut);font-size:13px}#sum:empty::before{content:"Load a file to begin"}
+table{border-collapse:collapse;font-size:12.5px;width:100%;margin-top:10px}
+td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--mut);font-weight:500}
+td.path{font-family:ui-monospace,monospace;word-break:break-all}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);font-weight:600;margin:14px 0 0}
+@media(prefers-color-scheme:dark){#dl.done{color:#052e16}}
+details{color:var(--mut);font-size:13px}summary{cursor:pointer}details ol{margin:6px 0 0;padding-left:18px}
+</style></head><body><div class="app">
+<header><h1>Juicebox HAR cleaner</h1><span>Runs in your browser. Nothing is uploaded. Every cookie, header, token and signed link is removed.</span></header>
+<div class="grid">
+  <div class="card">
+    <p class="lbl">1. Upload the HAR (or drop it anywhere on the page)</p>
+    <div id="drop">Drop the .har file here<small>or click to choose</small><input type="file" id="file" accept=".har,.json,application/json" hidden></div>
+    <div id="msg"></div>
+    <div class="opts">
+      <label><input type="checkbox" id="only" checked> Keep only search data (recommended)</label>
+      <label><input type="checkbox" id="dedupe" checked> Keep only the latest copy of repeated calls</label>
+      <div class="field"><label for="host">Keep only addresses containing</label><input type="text" id="host" value="juicebox"></div>
+    </div>
+  </div>
+  <div class="card">
+    <p class="lbl">2. Name it, download it, send it to Claude</p>
+    <div class="field"><label for="label">Label (for example HS-432 S4)</label><input type="text" id="label" placeholder="HS-432 S4"></div>
+    <button id="dl" disabled>Download clean file</button>
+    <div id="sum"></div>
+    <div id="out"></div>
+  </div>
 </div>
-<div class="row">
-  <label>Label for this file (e.g. HS-432 S1): <input type="text" id="label" placeholder="HS-432 S1"></label>
-  <button id="dl" disabled>Download clean file</button>
-  <span id="msg"></span>
+<details><summary>How to record the HAR in Chrome</summary><ol>
+<li>Open the Juicebox search. Press F12 (Mac: Cmd+Option+I) and choose the <b>Network</b> tab.</li>
+<li>Reload the page. Click the <b>Criteria</b> panel and the <b>Filters</b> panel once, and scroll the results to the bottom so every page loads.</li>
+<li>In the Network tab, click the download arrow ("Export HAR") or right-click a row and choose <b>Save all as HAR</b>.</li>
+<li>Drop it here, download the clean file and send it to Claude. Then delete the original HAR: it contains your login.</li></ol></details>
 </div>
-<div id="sum"></div>
-<div id="out"></div>
-
 <script>
 const $ = id => document.getElementById(id);
 let cleaned = null;
@@ -219,6 +224,14 @@ $("dl").onclick = () => {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
+</script>
+<script>
+/* Page-wide drop, and a green button once the file is downloaded. */
+document.addEventListener("dragover", e => { e.preventDefault(); document.getElementById("drop").classList.add("over"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.getElementById("drop").classList.remove("over"); });
+document.addEventListener("drop", e => { if (e.target.closest && e.target.closest("#drop")) return; e.preventDefault(); document.getElementById("drop").classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) { const dt = new DataTransfer(); dt.items.add(f); const inp = document.getElementById("file"); inp.files = dt.files; inp.dispatchEvent(new Event("change")); } });
+document.getElementById("dl").addEventListener("click", () => { const b = document.getElementById("dl"); setTimeout(() => { if (!b.disabled) { b.classList.add("done"); b.textContent = "Downloaded"; } }, 50); });
+document.getElementById("file").addEventListener("change", () => { const b = document.getElementById("dl"); b.classList.remove("done"); b.textContent = "Download clean file"; });
 </script>
 </body>
 </html>
