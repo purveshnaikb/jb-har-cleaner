@@ -6,11 +6,11 @@
 
 The code is already in this repository, so there is nothing to upload.
 
-1. Open **share.streamlit.io** and sign in with GitHub, using the account that owns `purveshnaikb/juicebox-har-cleaner`.
+1. Open **share.streamlit.io** and sign in with GitHub, using the account that owns `purveshnaikb/jb-har-cleaner`.
 2. When Streamlit asks, allow it to see **private repositories**. This repository is private.
 3. Click **Create app**, then choose to deploy from a GitHub repository.
 4. Fill in:
-   - **Repository**: `purveshnaikb/juicebox-har-cleaner`
+   - **Repository**: `purveshnaikb/jb-har-cleaner`
    - **Branch**: `main`
    - **Main file path**: `streamlit_app.py`
    - **App URL** (optional): a short name, such as `hs-har-cleaner`
